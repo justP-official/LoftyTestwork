@@ -1,37 +1,39 @@
 import os
+from typing import Any
 
 import httpx
-from dotenv import load_dotenv, find_dotenv
 
 from client.exceptions import ClientError
 
-
-load_dotenv(find_dotenv(".env"))
 
 
 class WeatherClient:
 
     def __init__(
             self,
-            base_url,
+            base_url: str,
+            api_key: str,
             timeout: int = 10
     ) -> None:
         self._client = httpx.AsyncClient(
             base_url=base_url,
             headers={
-                "Authorization": f"Bearer {os.getenv('API_KEY')}",
+                "Authorization": f"Bearer {api_key}",
             },
             timeout=timeout,
         )
 
-    async def _close(self):
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self._client.aclose()
 
     async def _request(
             self,
             method: str,
             url: str,
-            **kwargs: dict
+            **kwargs: Any
     ) -> httpx.Response:
         """
         Общий метод для выполнения запросов.
@@ -55,7 +57,7 @@ class WeatherClient:
     async def get_city_key(
             self,
             city: str
-    ) -> str|None:
+    ) -> str | None:
         """
         Метод для получения идентификатора города.
 
@@ -64,27 +66,30 @@ class WeatherClient:
         :param city: Название города.
         :return: Идентификатор города или None
         """
-        try:
-            response = await self._request(
-                method="GET",
-                url="locations/v1/cities/search",
-                params={
-                    "q": city
-                },
-            )
 
-            response_json = response.json()
+        response = await self._request(
+            method="GET",
+            url="locations/v1/cities/search",
+            params={
+                "q": city
+            },
+        )
 
-            if response_json:
-                city_key = response_json[0]["Key"]
-                return city_key
-        except ClientError:
+        response_json = response.json()
+
+        if not response_json:
             return None
+
+        try:
+            city_key = response_json[0]["Key"]
+            return city_key
+        except (IndexError, KeyError, TypeError) as e:
+            raise ClientError("Неверный формат ответа") from e
 
     async def get_weather(
             self,
             city: str
-    ) -> str|None:
+    ) -> dict[str, str] | None:
         """
         Метод для получения прогноза погоды.
 
@@ -96,25 +101,28 @@ class WeatherClient:
         city_key = await self.get_city_key(city)
 
         if not city_key:
-            return "Город не найден"
+            return None
 
+        response = await self._request(
+            method="GET",
+            url=f"currentconditions/v1/{city_key}",
+            params = {
+                "language": "ru-ru",
+                "details": True
+            }
+        )
+
+        json_response = response.json()
+
+        if not json_response:
+            return None
         try:
-            response = await self._request(
-                method="GET",
-                url=f"currentconditions/v1/{city_key}",
-                params = {
-                    "language": "ru-ru",
-                    "details": True
-                }
-            )
+            data = {
+                "temp": json_response[0]["Temperature"]["Metric"]["Value"],
+                "unit": json_response[0]["Temperature"]["Metric"]["Unit"],
+                "description": json_response[0]["WeatherText"]
+            }
 
-            json_response = response.json()
-
-            if json_response:
-                temp = json_response[0]["Temperature"]["Metric"]["Value"]
-                unit = json_response[0]["Temperature"]["Metric"]["Unit"]
-                description = json_response[0]["WeatherText"]
-
-                return f"{temp}°{unit} {description}"
-        except ClientError:
-            return "Не удалось получить данные"
+            return data
+        except (IndexError, KeyError, TypeError) as e:
+            raise ClientError("Неверный формат ответа") from e
