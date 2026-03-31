@@ -1,47 +1,21 @@
 import asyncio
-import os
 import sys
 
-import httpx
+from client.weather_client import WeatherClient
 
-from dotenv import load_dotenv, find_dotenv
 
-load_dotenv(find_dotenv(".env"))
+API_URL = "https://dataservice.accuweather.com/"
 
 
 async def main():
-    url = "https://dataservice.accuweather.com/"
-    city = sys.argv[1]
-    async with httpx.AsyncClient() as client:
-        response = await client.get(
-            url=f"{url}locations/v1/cities/search",
-            params={
-                "q": city,
-            },
-            headers={
-                "Authorization": f"Bearer {os.getenv('API_KEY')}",
-            }
-        )
-        json_r = response.json()
-        key = json_r[0]["Key"]
+    weather_client = WeatherClient(API_URL)
 
-        response_2 = await client.get(
-            url=f"{url}currentconditions/v1/{key}",
-            params={
-                "language": "ru-ru",
-                "details": True
-            },
-            headers={
-                "Authorization": f"Bearer {os.getenv('API_KEY')}",
-            }
-        )
+    city = sys.argv[1]  # получаем название города из аргументов командной строки
 
-        json_r = response_2.json()
-        temp = json_r[0]["Temperature"]["Metric"]["Value"]
-        unit = json_r[0]["Temperature"]["Metric"]["Unit"]
-        description = json_r[0]["WeatherText"]
+    result = await weather_client.get_weather(city)
 
-        print(temp, unit, description)
+    print(result)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
